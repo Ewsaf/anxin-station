@@ -1,0 +1,23 @@
+{
+  "name": "anxin-station-prod",
+  "version": "3.0.0",
+  "private": true,
+  "type": "module",
+  "description": "安心驿站 · 方案3 生产架构（Node + MySQL + Redis）",
+  "scripts": {
+    "db:init": "node server/init-db.mjs",
+    "db:migrate": "node server/migrate-pglite.mjs",
+    "build:web": "npm --prefix web run build",
+    "start": "node server/index.mjs",
+    "dev": "node server/index.mjs"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.6.1",
+    "express": "^5.1.0",
+    "ioredis": "^5.4.2",
+    "jsonwebtoken": "^9.0.2",
+    "mysql2": "^3.26.0",
+    "nodemailer": "^10.6.2"
+  }
+}

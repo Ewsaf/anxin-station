@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#fbf8f4">
+  <title>安心驿站 · 登录</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230f6b5f'/%3E%3Cpath d='M16 25s-8-5-8-10.6A4.6 4.6 0 0 1 16 11a4.6 4.6 0 0 1 8 3.4C24 20 16 25 16 25Z' fill='%23fff'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="assets/css/tokens.css?v=16">
+  <link rel="stylesheet" href="assets/css/components.css?v=16">
+  <style>
+    body { margin:0; background:var(--paper); color:var(--ink); font-family:var(--font-ui); }
+    [hidden] { display:none !important; }
+    .login-wrap { min-height:100vh; display:grid; place-items:center; padding:24px; }
+    .login-card { width:min(420px,100%); background:var(--surface); border:1px solid var(--line); border-radius:var(--r-xl); box-shadow:var(--sh-3); padding:32px; }
+    .login-brand { display:flex; align-items:center; gap:10px; font-weight:700; font-size:20px; color:var(--brand-700); }
+    .login-brand [data-site-logo] { width:40px; height:40px; flex:0 0 40px; border-radius:12px; background:var(--brand); color:#fff; display:grid; place-items:center; overflow:hidden; }
+    .login-brand [data-site-name] { font-size:18px; line-height:1.2; white-space:nowrap; }
+    .login-sub { margin:10px 0 24px; color:var(--ink-3); font-size:13px; }
+    .tabs { display:grid; grid-template-columns:1fr 1fr; gap:4px; background:var(--surface-2); border-radius:var(--r-md); padding:4px; margin-bottom:20px; }
+    .tabs button { border:0; background:transparent; padding:9px; border-radius:9px; font:inherit; color:var(--ink-2); cursor:pointer; }
+    .tabs button.active { background:var(--surface); color:var(--brand-700); box-shadow:var(--sh-1); font-weight:600; }
+    label { display:block; font-size:12px; color:var(--ink-2); margin:14px 0 6px; }
+    input { width:100%; box-sizing:border-box; border:1px solid var(--line-2); border-radius:var(--r-sm); padding:11px 12px; font:inherit; color:var(--ink); background:var(--surface); outline:none; }
+    input:focus { border-color:var(--brand-300); box-shadow:var(--ring); }
+    .btn { margin-top:22px; width:100%; border:0; border-radius:var(--r-sm); background:var(--brand); color:#fff; padding:12px; font:inherit; font-weight:600; cursor:pointer; }
+    .btn:disabled { opacity:.6; cursor:default; }
+    .msg { margin-top:14px; min-height:20px; font-size:13px; color:var(--danger); }
+  </style>
+</head>
+<body data-site-side="login">
+  <div class="login-wrap">
+    <div class="login-card">
+      <div class="login-brand"><span data-site-logo>安</span><span data-site-name>安心驿站</span></div>
+      <p class="login-sub">Node · MySQL · Redis 生产架构版</p>
+
+      <div class="tabs">
+        <button id="tab-login" class="active" type="button">账号登录</button>
+        <button id="tab-register" type="button">来访者注册</button>
+      </div>
+
+      <form id="form">
+        <label for="username">账号（管理员 / 咨询师 / 来访者手机号）</label>
+        <input id="username" autocomplete="username" placeholder="请输入账号或手机号" required>
+
+        <label id="name-label" for="name" hidden>姓名</label>
+        <input id="name" hidden placeholder="请输入姓名">
+
+        <label for="password">口令</label>
+        <input id="password" type="password" autocomplete="current-password" placeholder="请输入口令" required>
+
+        <button id="submit" class="btn" type="submit">登录</button>
+      </form>
+
+      <div id="msg" class="msg"></div>
+    </div>
+  </div>
+
+  <script src="assets/js/site.js?v=17"></script>
+  <script>
+    (function () {
+      var mode = 'login';
+      var form = document.getElementById('form');
+      var msg = document.getElementById('msg');
+      var submit = document.getElementById('submit');
+      var usernameInput = document.getElementById('username');
+      var nameInput = document.getElementById('name');
+      var nameLabel = document.getElementById('name-label');
+      var tabLogin = document.getElementById('tab-login');
+      var tabRegister = document.getElementById('tab-register');
+
+      function setMode(next) {
+        mode = next;
+        tabLogin.className = next === 'login' ? 'active' : '';
+        tabRegister.className = next === 'register' ? 'active' : '';
+        nameInput.hidden = next !== 'register';
+        nameLabel.hidden = next !== 'register';
+        usernameInput.placeholder = next === 'register' ? '请输入 11 位手机号' : '请输入账号或手机号';
+        submit.textContent = next === 'login' ? '登录' : '注册并登录';
+        msg.textContent = '';
+      }
+
+      tabLogin.onclick = function () { setMode('login'); };
+      tabRegister.onclick = function () { setMode('register'); };
+
+      function redirectFor(user) {
+        var cfg = window.AX_SITE && window.AX_SITE.get ? window.AX_SITE.get() : { userPort: 3001, adminPort: 3002 };
+        function urlFor(side, path) {
+          var port = side === 'admin' ? cfg.adminPort : cfg.userPort;
+          return location.protocol + '//' + location.hostname + ':' + port + path;
+        }
+        var params = new URLSearchParams(location.search);
+        var next = params.get('next');
+        if (next && /^\/(index\.html|admin\.html|admin)?$/.test(next)) {
+          var nextSide = next === '/admin' || next === '/admin.html' ? 'admin' : 'user';
+          location.replace(urlFor(nextSide, nextSide === 'admin' ? '/admin' : '/'));
+          return;
+        }
+        location.replace(user.role === 'visitor' ? urlFor('user', '/') : urlFor('admin', '/admin'));
+      }
+
+      form.onsubmit = async function (event) {
+        event.preventDefault();
+        msg.textContent = '';
+        submit.disabled = true;
+        var username = document.getElementById('username').value.trim();
+        var password = document.getElementById('password').value;
+        var url = mode === 'login' ? '/api/auth/login' : '/api/auth/register';
+        var body = mode === 'login'
+          ? { username: username, password: password }
+          : { username: username, password: password, name: nameInput.value.trim() || username };
+        try {
+          var res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          });
+          var data = await res.json();
+          if (!res.ok || !data.ok) { msg.textContent = data.message || '操作失败'; return; }
+          localStorage.setItem('anxin.token', data.token);
+          redirectFor(data.user);
+        } catch (error) {
+          msg.textContent = '后端服务未启动，请先运行 npm start';
+        } finally {
+          submit.disabled = false;
+        }
+      };
+    })();
+  </script>
+</body>
+</html>

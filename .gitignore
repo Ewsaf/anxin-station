@@ -20,3 +20,20 @@ build/
 .env
 .env.*
 !.env.example
+
+# 运行时数据库残留与历史测试数据（体积大、非源码）
+data/pglite/
+data/postgres/
+data/redis/
+data/*.json
+
+# 便携工具二进制（Redis 等，各自机器的运行环境）
+tools/
+
+# 临时文件与项目内部备份
+.tmp-*
+.workbuddy/
+
+# SPA 依赖（web 子工程单独安装）
+web/node_modules/
+web/dist/

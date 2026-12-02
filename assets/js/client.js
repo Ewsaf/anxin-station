@@ -18,8 +18,8 @@
      --------------------------------------------------------- */
 
   const V = {
-    view: 'booking',          // booking | info | success | detail | mine | me
-    tab: 'booking',
+    view: 'home',             // home | booking | info | success | detail | mine | me
+    tab: 'home',
     date: U.key(U.today()),
     room: 'r1',
     pick: null,               // { date, room, slot, end }
@@ -66,7 +66,8 @@
      --------------------------------------------------------- */
 
   const TOP_CONFIG = {
-    booking: { title: '安心驿站', sub: '心理咨询预约服务' },
+    home: { title: '安心驿站', sub: '心理咨询预约服务' },
+    booking: { title: '预约咨询', sub: '选择时段与咨询室' },
     mine: { title: '我的预约', sub: '' },
     me: { title: '个人中心', sub: '' },
     info: { title: '填写来访信息', sub: '第 2 步 / 共 3 步', back: true },
@@ -77,6 +78,7 @@
   function renderTopbar() {
     const c = TOP_CONFIG[V.view] || TOP_CONFIG.booking;
     const unread = ST.state.notices.filter(n => !n.read).length;
+    topbar.dataset.view = V.view;
     topbar.innerHTML = `
       ${c.back ? `<button class="topbar__back" data-act="back" aria-label="返回">${icon('arrowLeft', 18)}</button>` : ''}
       <div class="topbar__title">
@@ -95,22 +97,131 @@
   }
 
   function renderTabbar() {
-    const show = ['booking', 'mine', 'me'].includes(V.view);
+    const show = ['home', 'booking', 'mine', 'me'].includes(V.view);
     tabbar.hidden = !show;
     if (!show) return;
     const items = [
+      { k: 'home', label: '首页', ic: 'home' },
       { k: 'booking', label: '预约', ic: 'calendar' },
-      { k: 'mine', label: '我的预约', ic: 'file' },
+      { k: 'mine', label: '消息', ic: 'bell', act: 'reminders' },
       { k: 'me', label: '我的', ic: 'user' }
     ];
     const upcoming = ST.myAppointments().filter(a => ['pending', 'confirmed', 'arrived'].includes(a.status)).length;
     tabbar.innerHTML = items.map(it => `
-      <button class="tabbar__item" data-act="tab" data-tab="${it.k}"
+      <button class="tabbar__item" data-act="${it.act || 'tab'}" ${it.act ? '' : `data-tab="${it.k}"`}
         ${V.tab === it.k ? 'aria-current="page"' : ''}>
         ${icon(it.ic, 21)}
         <span>${it.label}</span>
         ${it.k === 'mine' && upcoming ? `<span class="tabbar__badge">${upcoming}</span>` : ''}
       </button>`).join('');
+  }
+
+  /* ---------------------------------------------------------
+     视图 · 首页（参照 Solace 栖光手机端设计）
+     欢迎语 + 主视觉卡 + 服务类型 + 快捷入口 + 咨询师 + 紧急求助
+     --------------------------------------------------------- */
+
+  function viewHome() {
+    const cfg = ST.state.config;
+    const user = ST.state.currentUser;
+    const my = ST.myAppointments();
+    const upcoming = my.filter(a => ['pending', 'confirmed', 'arrived'].includes(a.status))
+      .sort((a, b) => (a.date + a.slot).localeCompare(b.date + b.slot))[0];
+    const pendingConsent = my.filter(a => a.status === 'done' && !a.consentSigned).length;
+    const counselorList = cfg.showCounselor ? AX.COUNSELORS.filter(c => c.public) : [];
+
+    // 服务类型五宫格（图标沿用组件库已有 icon）
+    const svcDefs = [
+      { label: '个体咨询', ic: 'heart', bg: 'var(--violet)' },
+      { label: '团体辅导', ic: 'user', bg: 'var(--apricot)' },
+      { label: '心理测评', ic: 'chart', bg: 'var(--mint)' },
+      { label: '家庭咨询', ic: 'home', bg: 'var(--violet-400)' },
+      { label: '危机干预', ic: 'phone', bg: 'var(--rose)' },
+    ];
+    const svc = svcDefs.map(s => `
+      <button class="hm-svc__item" data-act="go-booking" aria-label="${s.label}">
+        <span class="hm-svc__bub" style="background:${s.bg}">${icon(s.ic, 20)}</span>
+        <span class="hm-svc__lb">${s.label}</span>
+      </button>`).join('');
+
+    // 快捷入口
+    const quickDefs = [
+      { t: '我的预约', d: '查看与改期', ic: 'calendar', bg: 'var(--violet-100)', fg: 'var(--violet)', act: 'tab', tab: 'mine' },
+      { t: '知情同意', d: pendingConsent ? `${pendingConsent} 份待签署` : '查看同意书', ic: 'shield', bg: 'var(--apricot-100)', fg: 'var(--apricot)', act: 'read-consent' },
+      { t: '提醒记录', d: '查看通知', ic: 'bell', bg: 'var(--mint-100)', fg: 'var(--mint)', act: 'reminders' },
+      { t: '个人中心', d: '信用与资料', ic: 'user', bg: 'var(--violet-100)', fg: 'var(--violet)', act: 'tab', tab: 'me' },
+    ];
+    const quick = quickDefs.map(q => `
+      <button class="hm-quick__q" data-act="${q.act}" ${q.tab ? `data-tab="${q.tab}"` : ''}>
+        <span class="hm-quick__qi" style="background:${q.bg};color:${q.fg}">${icon(q.ic, 17)}</span>
+        <span><span class="hm-quick__t">${q.t}</span><span class="hm-quick__d">${q.d}</span></span>
+      </button>`).join('');
+
+    const counselorBlock = counselorList.length ? `
+      <div class="hm-card">
+        <div class="hm-card__h">
+          <span class="hm-card__t">推荐咨询师</span>
+          <button class="hm-card__more" data-act="tab" data-tab="booking">更多 ${icon('chevronRight', 11)}</button>
+        </div>
+        ${counselorList.slice(0, 3).map(c => `
+          <button class="hm-doc" data-act="counselor" data-id="${c.id}">
+            <span class="hm-doc__av" style="background:var(--violet)">${U.esc(initial(c.name))}</span>
+            <span>
+              <span class="hm-doc__nm">${U.esc(c.name)} <span class="hm-chip hm-chip--m">可预约</span></span>
+              <span class="hm-doc__ql">${U.esc(c.title)} · ${(c.tags || []).join(' / ')}</span>
+            </span>
+            <span class="hm-doc__go">${icon('chevronRight', 15)}</span>
+          </button>`).join('')}
+      </div>` : '';
+
+    const nextBlock = upcoming ? `
+      <button class="hm-next" data-act="detail" data-id="${upcoming.id}">
+        <span class="hm-next__i">${icon('calendar', 17)}</span>
+        <span>
+          <span class="hm-next__t">即将到来 · ${upcoming.date} ${upcoming.slot}</span>
+          <span class="hm-next__d">${U.esc(AX.ROOMS.find(r => r.id === upcoming.roomId) ? AX.ROOMS.find(r => r.id === upcoming.roomId).name : '咨询室')} · 点击查看预约详情</span>
+        </span>
+      </button>` : '';
+
+    return `
+      <div class="page">
+        <div class="hm-greet">
+          <div class="hm-greet__hi">你好，${U.esc(user.name || '朋友')} ✦</div>
+          <div class="hm-greet__sub">愿你在这里，找到内心的安稳</div>
+        </div>
+
+        <div class="hm-hero">
+          <div class="hm-hero__k">YOUR MIND MATTERS</div>
+          <div class="hm-hero__m">今天，想聊聊吗？</div>
+          <div class="hm-hero__s">预约 · 签署 · 随访，一站式温柔陪伴</div>
+          <div class="hm-hero__actions">
+            <button class="hm-main-btn" data-act="go-booking">立即预约</button>
+            <button class="hm-ghost-btn" data-act="tab" data-tab="booking">咨询师与时段</button>
+          </div>
+        </div>
+
+        ${nextBlock}
+
+        <div class="hm-card">
+          <div class="hm-card__h"><span class="hm-card__t">服务类型</span></div>
+          <div class="hm-svc">${svc}</div>
+        </div>
+
+        <div class="hm-card">
+          <div class="hm-card__h"><span class="hm-card__t">快捷入口</span></div>
+          <div class="hm-quick">${quick}</div>
+        </div>
+
+        ${counselorBlock}
+
+        <button class="hm-sos" data-act="help">
+          <span class="hm-sos__i">${icon('phone', 18)}</span>
+          <span>
+            <span class="hm-sos__t">紧急求助 · 我此刻需要帮助</span>
+            <span class="hm-sos__d">24 小时心理援助热线 12356</span>
+          </span>
+        </button>
+      </div>`;
   }
 
   /* ---------------------------------------------------------
@@ -730,6 +841,7 @@
      --------------------------------------------------------- */
 
   const RENDERERS = {
+    home: viewHome,
     booking: viewBooking,
     info: viewInfo,
     success: viewSuccess,
@@ -802,7 +914,11 @@
     if (active && V.view === 'booking') {
       const strip = active.parentElement;
       const offset = active.offsetLeft - strip.clientWidth / 2 + active.clientWidth / 2;
-      strip.scrollTo({ left: Math.max(0, offset), behavior: opts.instant ? 'auto' : 'smooth' });
+      if (typeof strip.scrollTo === 'function') {
+        strip.scrollTo({ left: Math.max(0, offset), behavior: opts.instant ? 'auto' : 'smooth' });
+      } else {
+        strip.scrollLeft = Math.max(0, offset);
+      }
     }
 
     const fns = hooks;
@@ -811,6 +927,10 @@
   }
 
   function afterRender(fn) { hooks.push(fn); }
+
+  window.addEventListener('anxin-state-change', () => {
+    try { render({ scroll: false, instant: true }); } catch (e) { console.error(e); }
+  });
 
   /* ---------------------------------------------------------
      交互
@@ -932,7 +1052,7 @@
         break;
 
       case 'goto-admin':
-        window.location.href = 'admin.html';
+        window.location.href = '/admin';
         break;
 
       case 'reset-demo':

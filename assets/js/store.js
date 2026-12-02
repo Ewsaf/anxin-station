@@ -206,12 +206,39 @@
     { id: 'r2', name: '2号咨询室', short: '2 层 · 西侧', address: '安心驿站 2 层 · 西侧', coord: { lat: 39.9089, lng: 116.3969 }, fence: 200 }
   ];
 
-  const COUNSELORS = [
-    { id: 'c1', name: '陈静', title: '国家二级心理咨询师', years: 9, tags: ['情绪压力', '亲密关系'], public: true },
-    { id: 'c2', name: '林川', title: '临床心理学硕士', years: 6, tags: ['青少年', '学业焦虑'], public: true },
-    { id: 'c3', name: '苏眠', title: '注册心理师', years: 11, tags: ['创伤修复', '睡眠障碍'], public: false },
-    { id: 'c4', name: '何岸', title: '婚姻家庭治疗师', years: 7, tags: ['家庭关系', '亲子沟通'], public: true }
+  // 默认咨询师（即值班人员）种子数据。真实档案以 state.counselors 为准，可在后台增删改。
+  const DEFAULT_COUNSELORS = [
+    { id: 'c1', name: '陈静', title: '国家二级心理咨询师', years: 9, tags: ['情绪压力', '亲密关系'], public: true, status: 'active', wecomChat: '授权人', email: '', phone: '' },
+    { id: 'c2', name: '林川', title: '临床心理学硕士', years: 6, tags: ['青少年', '学业焦虑'], public: true, status: 'active', wecomChat: '', email: '', phone: '' },
+    { id: 'c3', name: '苏眠', title: '注册心理师', years: 11, tags: ['创伤修复', '睡眠障碍'], public: false, status: 'active', wecomChat: '', email: '', phone: '' },
+    { id: 'c4', name: '何岸', title: '婚姻家庭治疗师', years: 7, tags: ['家庭关系', '亲子沟通'], public: true, status: 'active', wecomChat: '', email: '', phone: '' }
   ];
+
+  /** 规范化咨询师档案：补齐字段、兼容旧数据 */
+  function normalizeCounselors(list) {
+    if (!Array.isArray(list)) return JSON.parse(JSON.stringify(DEFAULT_COUNSELORS));
+    return list
+      .filter(c => c && typeof c === 'object')
+      .map((c, idx) => ({
+        id: String(c.id || util.uid('cs')),
+        name: String(c.name || `咨询师 ${idx + 1}`),
+        title: String(c.title || ''),
+        years: Number(c.years || 0),
+        tags: Array.isArray(c.tags) ? c.tags.map(t => String(t)).filter(Boolean) : [],
+        public: c.public !== false,
+        status: c.status === 'disabled' ? 'disabled' : 'active',
+        wecomChat: String(c.wecomChat || ''),
+        email: String(c.email || ''),
+        phone: String(c.phone || '')
+      }));
+  }
+
+  /** 当前生效的咨询师列表（服务端权威状态优先） */
+  function getCounselors() {
+    return (state && Array.isArray(state.counselors))
+      ? state.counselors
+      : DEFAULT_COUNSELORS;
+  }
 
   const STATUS = {
     pending:   { label: '待确认', cls: 'warn' },
@@ -251,7 +278,8 @@
     showServiceType: true,
     showCounselor: true,
     holidayBlock: false,
-    roomFence: 200
+    roomFence: 200,
+    maxScheduleCapacity: 3   // 单个时段可约容量上限
   };
 
   const DEFAULT_DOCS = {
@@ -444,6 +472,7 @@
 
   function persist() {
     storage.write(state);
+    if (global.__ANXIN_REMOTE_PERSIST__) global.__ANXIN_REMOTE_PERSIST__(state);
   }
 
   /* ---------------------------------------------------------
@@ -500,7 +529,7 @@
         used.add(key);
 
         const person = SEED_PEOPLE[Math.floor(rnd() * SEED_PEOPLE.length)];
-        const counselor = COUNSELORS[Math.floor(rnd() * COUNSELORS.length)];
+        const counselor = getCounselors()[Math.floor(rnd() * getCounselors().length)];
         const isMinor = person.age < 18;
 
         let status;
@@ -569,18 +598,29 @@
       createdAt: a.date + ' 18:00'
     }));
 
-    // 排班（未来 14 天）
+    // 排班（未来 14 天）—— 按可约时段发布，保留 shift 兼容旧视图
     const schedules = [];
+    const seedSlots = buildSlots(DEFAULT_CONFIG);
     for (let i = 0; i < 14; i++) {
       const d = util.addDays(today, i);
       if (d.getDay() === 0) continue;
-      COUNSELORS.forEach((c, idx) => {
+      getCounselors().forEach((c, idx) => {
         if ((d.getDay() + idx) % 3 === 0) return;
-        schedules.push({
-          id: util.uid('sc'),
-          counselorId: c.id,
-          date: util.key(d),
-          shift: idx % 2 === 0 ? 'morning' : 'afternoon'
+        // 每位咨询师每天发布 2–3 个时段（分散在上午 / 下午）
+        const picks = seedSlots.filter((_, k) => k % 3 === idx % 3).slice(0, 2 + (idx % 2));
+        picks.forEach((sl, pi) => {
+          const st = util.toMin(sl.start);
+          schedules.push({
+            id: util.uid('sc'),
+            counselorId: c.id,
+            date: util.key(d),
+            shift: st < 13 * 60 ? 'morning' : 'afternoon',
+            startTime: sl.start,
+            endTime: sl.end,
+            serviceType: SERVICE_TYPES[(idx + pi) % SERVICE_TYPES.length],
+            capacity: 1 + ((idx + pi) % 2),
+            status: 'open'
+          });
         });
       });
     }
@@ -588,6 +628,7 @@
     return {
       config: JSON.parse(JSON.stringify(DEFAULT_CONFIG)),
       docs: JSON.parse(JSON.stringify(DEFAULT_DOCS)),
+      counselors: JSON.parse(JSON.stringify(DEFAULT_COUNSELORS)),
       appointments: appts,
       blacklist: [
         {
@@ -618,16 +659,63 @@
 
   function init(force) {
     if (force) storage.reset();
+
+    // 方案3：优先从服务端拉取权威状态，并保持排班工作台的数据格式
+    if (global.__ANXIN_REMOTE_LOAD__) {
+      const remote = global.__ANXIN_REMOTE_LOAD__(!!force);
+      if (remote && remote.appointments) {
+        state = remote;
+        state.config = Object.assign({}, DEFAULT_CONFIG, state.config || {});
+        state.docs = Object.assign({}, DEFAULT_DOCS, state.docs || {});
+        state.counselors = normalizeCounselors(state.counselors);
+        state.blacklist = state.blacklist || [];
+        state.records = state.records || [];
+        state.evaluations = state.evaluations || [];
+        state.schedules = (state.schedules || []).map(s => {
+          if (s.startTime) return s;
+          const shift = s.shift === 'afternoon' ? 'afternoon' : 'morning';
+          const slots = buildSlots(state.config);
+          const pick = shift === 'morning' ? slots[0] : slots[slots.length - 1];
+          return Object.assign({}, s, {
+            shift,
+            startTime: pick ? pick.start : (shift === 'morning' ? '09:00' : '19:00'),
+            endTime: pick ? pick.end : (shift === 'morning' ? '09:50' : '19:50'),
+            serviceType: s.serviceType || SERVICE_TYPES[0],
+            capacity: Number(s.capacity || 1),
+            status: s.status || 'open'
+          });
+        });
+        state.notices = state.notices || [];
+        if (!state.currentUser) state.currentUser = seedState().currentUser;
+        storage.write(state);
+        return state;
+      }
+    }
+
     const saved = storage.read();
     if (saved && saved.appointments) {
       state = saved;
       // 向前兼容：补齐缺失字段
       state.config = Object.assign({}, DEFAULT_CONFIG, state.config || {});
       state.docs = Object.assign({}, DEFAULT_DOCS, state.docs || {});
+      state.counselors = normalizeCounselors(state.counselors);
       state.blacklist = state.blacklist || [];
       state.records = state.records || [];
       state.evaluations = state.evaluations || [];
-      state.schedules = state.schedules || [];
+      state.schedules = (state.schedules || []).map(s => {
+        if (s.startTime) return s; // 新格式已是时段级
+        const shift = s.shift === 'afternoon' ? 'afternoon' : 'morning';
+        const slots = buildSlots(state.config);
+        const pick = shift === 'morning' ? slots[0] : slots[slots.length - 1];
+        return Object.assign({}, s, {
+          shift,
+          startTime: pick ? pick.start : (shift === 'morning' ? '09:00' : '19:00'),
+          endTime: pick ? pick.end : (shift === 'morning' ? '09:50' : '19:50'),
+          serviceType: s.serviceType || SERVICE_TYPES[0],
+          capacity: Number(s.capacity || 1),
+          status: s.status || 'open'
+        });
+      });
       state.notices = state.notices || [];
       if (!state.currentUser) state.currentUser = seedState().currentUser;
     } else {
@@ -641,15 +729,127 @@
      9. 业务动作
      --------------------------------------------------------- */
 
+  function validateAppointmentPatch(patch) {
+    patch = patch || {};
+    if (patch.date && !/^\d{4}-\d{2}-\d{2}$/.test(patch.date)) return '日期格式不正确';
+    if (patch.slot && !api.slotList().some(s => s.start === patch.slot)) return '时段不存在';
+    if (patch.roomId && !ROOMS.some(r => r.id === patch.roomId)) return '咨询室不存在';
+    if (patch.counselorId && !getCounselors().some(c => c.id === patch.counselorId)) return '咨询师不存在';
+    if (patch.status && !STATUS[patch.status]) return '预约状态不合法';
+    return null;
+  }
+
+  function applyAppointmentPatch(a, patch) {
+    Object.assign(a, patch, { updatedAt: util.nowStr() });
+    const status = patch.status;
+    if (status === 'arrived') {
+      a.checkedIn = true;
+      a.checkinMethod = a.checkinMethod || 'manual';
+      a.checkinAt = a.checkinAt || util.nowStr();
+    } else if (status === 'confirmed' || status === 'pending') {
+      a.checkedIn = false;
+      a.checkinAt = null;
+      a.checkinMethod = null;
+    } else if (status === 'noshow') {
+      a.checkedIn = true;
+    } else if (status === 'cancelled') {
+      a.checkedIn = false;
+      a.checkinAt = null;
+      a.checkinMethod = null;
+      a.cancelledAt = a.cancelledAt || util.nowStr();
+    }
+  }
+
   const api = {
     get state() { return state; },
-    ROOMS, COUNSELORS, STATUS, CRISIS, SOURCES, SERVICE_TYPES, DEFAULT_CONFIG,
+    ROOMS, STATUS, CRISIS, SOURCES, SERVICE_TYPES, DEFAULT_CONFIG,
     persist,
     init,
     reset() { storage.reset(); state = null; return init(true); },
 
+    get COUNSELORS() { return getCounselors(); },
     room(id) { return ROOMS.find(r => r.id === id) || ROOMS[0]; },
-    counselor(id) { return COUNSELORS.find(c => c.id === id) || null; },
+    counselor(id) { return getCounselors().find(c => c.id === id) || null; },
+    slotList() { return buildSlots(); },
+
+    /* ---- 咨询师（值班人员）管理 ---- */
+    createCounselor(input) {
+      input = input || {};
+      const name = String(input.name || '').trim();
+      if (!name) return { ok: false, message: '请填写姓名' };
+      if (!Array.isArray(state.counselors)) state.counselors = normalizeCounselors(state.counselors);
+      if (state.counselors.some(c => c.name === name)) return { ok: false, message: '该姓名已存在' };
+      const rec = normalizeCounselors([Object.assign({}, input, {
+        id: util.uid('cs'), name,
+        tags: typeof input.tags === 'string' ? String(input.tags).split(/[,，\s]+/).filter(Boolean) : (input.tags || [])
+      })])[0];
+      state.counselors.push(rec);
+      persist();
+      return { ok: true, counselor: rec };
+    },
+    updateCounselor(id, patch) {
+      const c = getCounselors().find(x => x.id === id);
+      if (!c) return { ok: false, message: '咨询师不存在' };
+      patch = patch || {};
+      if (patch.name !== undefined) {
+        const name = String(patch.name).trim();
+        if (!name) return { ok: false, message: '姓名不能为空' };
+        if (getCounselors().some(x => x.id !== id && x.name === name)) return { ok: false, message: '该姓名已存在' };
+        patch = Object.assign({}, patch, { name });
+      }
+      if (patch.years !== undefined) patch = Object.assign({}, patch, { years: Number(patch.years) || 0 });
+      if (patch.tags !== undefined && typeof patch.tags === 'string') {
+        patch = Object.assign({}, patch, { tags: String(patch.tags).split(/[,，\s]+/).filter(Boolean) });
+      }
+      const allowed = ['name', 'title', 'years', 'tags', 'public', 'status', 'wecomChat', 'email', 'phone'];
+      allowed.forEach(k => { if (patch[k] !== undefined) c[k] = patch[k]; });
+      if (patch.status === 'disabled') c.public = false;
+      persist();
+      return { ok: true, counselor: c };
+    },
+    deleteCounselor(id) {
+      if (!Array.isArray(state.counselors)) return { ok: false, message: '咨询师不存在' };
+      const idx = state.counselors.findIndex(x => x.id === id);
+      if (idx < 0) return { ok: false, message: '咨询师不存在' };
+      state.counselors.splice(idx, 1);
+      persist();
+      return { ok: true };
+    },
+    batchUpdateCounselors(ids, patch) {
+      ids = Array.isArray(ids) ? ids : [];
+      let changed = 0;
+      ids.forEach(id => {
+        const c = getCounselors().find(x => x.id === id);
+        if (!c) return;
+        if (patch.public !== undefined) {
+          c.public = !!patch.public && c.status !== 'disabled';
+          changed++;
+        }
+        if (patch.status !== undefined) {
+          c.status = patch.status === 'disabled' ? 'disabled' : 'active';
+          if (c.status === 'disabled') c.public = false;
+          changed++;
+        }
+        ['title', 'years', 'wecomChat', 'email', 'phone'].forEach(k => {
+          if (patch[k] !== undefined && patch[k] !== '') { c[k] = patch[k]; changed++; }
+        });
+        if (patch.tags !== undefined && patch.tags !== '') {
+          c.tags = typeof patch.tags === 'string' ? String(patch.tags).split(/[,，\s]+/).filter(Boolean) : patch.tags;
+          changed++;
+        }
+      });
+      if (changed) persist();
+      return { ok: true, changed };
+    },
+    batchDeleteCounselors(ids) {
+      ids = Array.isArray(ids) ? ids : [];
+      if (!Array.isArray(state.counselors)) return { ok: true, changed: 0 };
+      const before = state.counselors.length;
+      state.counselors = state.counselors.filter(c => !ids.includes(c.id));
+      const changed = before - state.counselors.length;
+      if (changed) persist();
+      return { ok: true, changed };
+    },
     slotList() { return buildSlots(); },
     availableDates,
     slotTaken,
@@ -676,6 +876,107 @@
         });
         return cell;
       });
+    },
+
+    /* ---- 排班工作台（参照心理咨询预约系统） ---- */
+
+    /** 按日期 / 咨询师查询排班时段，附带已约与剩余 */
+    schedulesOf(date, counselorId) {
+      return state.schedules
+        .filter(s => (!date || s.date === date) && (!counselorId || s.counselorId === counselorId))
+        .map(s => {
+          const booked = state.appointments.filter(a =>
+            a.counselorId === s.counselorId && a.date === s.date &&
+            a.slot === s.startTime &&
+            ['pending', 'confirmed', 'arrived', 'done'].includes(a.status)
+          ).length;
+          const capacity = Number(s.capacity || 1);
+          return Object.assign({}, s, {
+            booked,
+            capacity,
+            remaining: Math.max(0, capacity - booked),
+            status: s.status || 'open'
+          });
+        })
+        .sort((a, b) => a.date.localeCompare(b.date) ||
+          a.startTime.localeCompare(b.startTime) ||
+          (a.counselorId || '').localeCompare(b.counselorId || ''));
+    },
+
+    /** 冲突预检：同一咨询师同日时段重叠 / 容量超限 / 已停诊 */
+    previewScheduleConflict(input) {
+      const c = input.counselorId;
+      const date = input.date;
+      const start = util.toMin(input.startTime);
+      const end = util.toMin(input.endTime);
+      if (!(end > start)) return { conflict: true, reason: '结束时间必须晚于开始时间' };
+      if (Number(input.capacity) > (state.config.maxScheduleCapacity || 3)) {
+        return { conflict: true, reason: `容量超过系统上限（${state.config.maxScheduleCapacity || 3} 人）` };
+      }
+      const blocked = (state.config.blocked || []).some(b => start < util.toMin(b.end) && end > util.toMin(b.start));
+      if (blocked) return { conflict: true, reason: '该时段与午休 / 晚休屏蔽区间重叠' };
+      const overlap = state.schedules.find(s =>
+        s.counselorId === c && s.date === date && s.status !== 'stopped' &&
+        util.toMin(s.startTime) < end && util.toMin(s.endTime) > start
+      );
+      if (overlap) {
+        const who = (getCounselors().find(x => x.id === c) || {}).name || '该咨询师';
+        return { conflict: true, reason: `${date} ${who} 已发布 ${overlap.startTime}–${overlap.endTime}，时段重叠` };
+      }
+      return { conflict: false, reason: '' };
+    },
+
+    /** 发布可约时段（支持周期排班） */
+    publishSchedule(input) {
+      const pre = api.previewScheduleConflict(input);
+      if (pre.conflict) return { code: 'CONFLICT', message: pre.reason };
+      const repeat = Math.max(1, Number(input.repeatDays) || 1);
+      let created = 0;
+      for (let i = 0; i < repeat; i++) {
+        const date = util.key(util.addDays(util.parse(input.date), i));
+        // 逐日检查，避免周期里某一天撞车
+        const dayPre = api.previewScheduleConflict(Object.assign({}, input, { date, repeatDays: 1 }));
+        if (dayPre.conflict) {
+          if (created) persist();
+          return { code: 'CONFLICT', message: dayPre.reason, created };
+        }
+        state.schedules.push({
+          id: util.uid('sc'),
+          counselorId: input.counselorId,
+          date,
+          shift: util.toMin(input.startTime) < 13 * 60 ? 'morning' : 'afternoon',
+          startTime: input.startTime,
+          endTime: input.endTime,
+          serviceType: input.serviceType || SERVICE_TYPES[0],
+          capacity: Number(input.capacity) || 1,
+          status: 'open'
+        });
+        created++;
+      }
+      persist();
+      return { code: 0, message: `已发布 ${created} 个可约时段，手机端立即可见`, data: { created } };
+    },
+
+    /** 临时停诊 / 恢复 */
+    setScheduleStatus(id, status) {
+      const s = state.schedules.find(x => x.id === id);
+      if (!s) return { code: 404, message: '排班不存在' };
+      s.status = status;
+      persist();
+      return { code: 0, message: status === 'stopped' ? '已停诊，手机端不再展示该时段' : '已恢复可约' };
+    },
+
+    /** 批量调整当日（可指定咨询师）容量 */
+    batchAdjustSchedule(input) {
+      let changed = 0;
+      state.schedules.forEach(s => {
+        if (s.date !== input.date) return;
+        if (input.counselorId && s.counselorId !== input.counselorId) return;
+        s.capacity = Number(input.capacity) || 1;
+        changed++;
+      });
+      persist();
+      return { code: 0, message: `已批量调整 ${changed} 个时段容量`, data: { changed } };
     },
 
     /** 创建预约 */
@@ -764,6 +1065,99 @@
         };
       }
       return { ok: true, lateCancel: false, message: '已取消预约，未计入爽约次数。' };
+    },
+
+    /** 管理员修改预约（改期 / 改派 / 改状态） */
+    updateAppointment(id, patch) {
+      const a = state.appointments.find(x => x.id === id);
+      if (!a) return { ok: false, message: '预约不存在' };
+      const invalid = validateAppointmentPatch(patch);
+      if (invalid) return { ok: false, message: invalid };
+      applyAppointmentPatch(a, patch || {});
+      persist();
+      return { ok: true, appointment: a };
+    },
+
+    /** 管理员批量修改预约（一次持久化） */
+    batchUpdateAppointments(ids, patch) {
+      const list = Array.isArray(ids) ? ids : [];
+      const invalid = validateAppointmentPatch(patch);
+      if (invalid) return { ok: false, message: invalid };
+      let changed = 0;
+      for (const id of list) {
+        const a = state.appointments.find(x => x.id === id);
+        if (!a) continue;
+        applyAppointmentPatch(a, patch || {});
+        changed += 1;
+      }
+      if (changed) persist();
+      return { ok: true, changed };
+    },
+
+    /** 管理员批量取消预约 */
+    batchCancelAppointments(ids) {
+      const list = Array.isArray(ids) ? ids : [];
+      let changed = 0;
+      let late = 0;
+      for (const id of list) {
+        const a = state.appointments.find(x => x.id === id);
+        if (!a || ['done', 'noshow', 'cancelled'].includes(a.status)) continue;
+        const start = util.dateTime(a.date, a.slot);
+        const hours = (start.getTime() - Date.now()) / 3600000;
+        a.status = 'cancelled';
+        a.lateCancel = hours < state.config.cancelHours;
+        a.cancelledAt = util.nowStr();
+        if (a.lateCancel) late += 1;
+        changed += 1;
+      }
+      if (changed) persist();
+      return { ok: true, changed, late };
+    },
+
+    /** 管理员新建预约 */
+    adminCreateAppointment(input) {
+      input = input || {};
+      if (!input.name) return { ok: false, message: '请填写来访者姓名' };
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date || '')) return { ok: false, message: '请选择预约日期' };
+      if (!api.slotList().some(s => s.start === input.slot)) return { ok: false, message: '请选择有效时段' };
+      const room = api.room(input.roomId);
+      if (input.counselorId && !api.counselor(input.counselorId)) {
+        return { ok: false, message: '咨询师不存在' };
+      }
+      const appt = {
+        id: 'A' + Date.now().toString(36).toUpperCase(),
+        date: input.date,
+        slot: input.slot,
+        endSlot: (api.slotList().find(s => s.start === input.slot) || {}).end || '',
+        roomId: room.id,
+        counselorId: input.counselorId || null,
+        userId: util.uid('U'),
+        name: input.name,
+        gender: input.gender || '女',
+        age: Number(input.age) || 0,
+        phone: input.phone || '',
+        idType: 'idcard',
+        idNo: input.idNo || util.uid('ID'),
+        isMinor: Number(input.age) < 18,
+        guardian: null,
+        bookingType: 'admin',
+        source: '后台创建',
+        serviceType: input.serviceType || SERVICE_TYPES[0],
+        problem: input.problem || '',
+        signature: null,
+        status: input.status || 'confirmed',
+        createdAt: util.nowStr(),
+        lateCancel: false,
+        crisis: null,
+        checkedIn: false,
+        checkinAt: null,
+        checkinMethod: null,
+        checkinCoords: null,
+        note: '管理员后台创建'
+      };
+      state.appointments.unshift(appt);
+      persist();
+      return { ok: true, appointment: appt };
     },
 
     /** 打卡（含定位校验 / 引导师后台确认） */
@@ -1049,7 +1443,7 @@
       ].map(b => ({ label: b.label, count: active.filter(b.test).length }));
 
       // 咨询师维度
-      const byCounselor = COUNSELORS.map(c => {
+      const byCounselor = getCounselors().map(c => {
         const mine = all.filter(a => a.counselorId === c.id);
         const doneList = mine.filter(a => a.status === 'done');
         const evs = state.evaluations.filter(e => e.counselorId === c.id);
@@ -1131,7 +1525,7 @@
   global.AX.STATUS = STATUS;
   global.AX.CRISIS = CRISIS;
   global.AX.ROOMS = ROOMS;
-  global.AX.COUNSELORS = COUNSELORS;
+  Object.defineProperty(global.AX, 'COUNSELORS', { get: () => getCounselors(), configurable: true });
   global.AX.SOURCES = SOURCES;
   global.AX.SERVICE_TYPES = SERVICE_TYPES;
   global.AX.haversine = haversine;

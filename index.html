@@ -7,11 +7,11 @@
   <meta name="description" content="安心驿站心理咨询预约系统 —— 选择时段、登记信息、现场打卡与服务评价">
   <title>安心驿站 · 心理咨询预约</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230f6b5f'/%3E%3Cpath d='M16 25s-8-5-8-10.6A4.6 4.6 0 0 1 16 11a4.6 4.6 0 0 1 8 3.4C24 20 16 25 16 25Z' fill='%23fff'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="assets/css/tokens.css?v=11">
-  <link rel="stylesheet" href="assets/css/components.css?v=11">
-  <link rel="stylesheet" href="assets/css/client.css?v=11">
+  <link rel="stylesheet" href="assets/css/tokens.css?v=16">
+  <link rel="stylesheet" href="assets/css/components.css?v=16">
+  <link rel="stylesheet" href="assets/css/client.css?v=16">
 </head>
-<body>
+<body data-site-side="user">
 
   <a class="skip-link" href="#content">跳到主要内容</a>
 
@@ -20,13 +20,8 @@
     <!-- ================= 桌面品牌面板 ================= -->
     <aside class="brand-panel">
       <div class="brand-mark">
-        <span class="brand-mark__glyph">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
-               stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 20s-7.5-4.6-7.5-9.8A4.2 4.2 0 0 1 12 7.2a4.2 4.2 0 0 1 7.5 3C19.5 15.4 12 20 12 20Z"/>
-          </svg>
-        </span>
-        安心驿站
+        <span class="brand-mark__glyph" data-site-logo>安</span>
+        <span data-site-name>安心驿站</span>
       </div>
 
       <h1 class="brand-headline">
@@ -75,7 +70,7 @@
       </div>
 
       <div class="brand-foot">
-        <a class="brand-foot__link" href="admin.html">
+        <a class="brand-foot__link" data-port-link="admin" data-port-path="/admin" href="http://127.0.0.1:3002/admin">
           进入管理后台
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
                stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -102,8 +97,10 @@
 
   </div>
 
-  <script src="assets/js/store.js?v=11"></script>
-  <script src="assets/js/ui.js?v=11"></script>
-  <script src="assets/js/client.js?v=11"></script>
+  <script src="assets/js/site.js?v=17"></script>
+  <script src="assets/js/remote.js?v=18"></script>
+  <script src="assets/js/store.js?v=18"></script>
+  <script src="assets/js/ui.js?v=16"></script>
+  <script src="assets/js/client.js?v=18"></script>
 </body>
 </html>
